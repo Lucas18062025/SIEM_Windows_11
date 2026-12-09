@@ -7,6 +7,19 @@ y el versionado sigue [Semantic Versioning](https://semver.org/lang/es/).
 
 ---
 
+## [Unreleased] — Fases 1-6 del roadmap (2026-12-08)
+
+### Agregado
+- **Fase 1 (identidad):** `siem/identity.py` — fusión banner/SMB/`-O` → CPE candidates; `vuln_hp.py --deep` (fallback sin Admin)
+- **Fase 2 (CPE-primero):** `siem/cpe_matcher.py` — evaluador de `configurations`/rangos NVD; `cpeName` primero, keyword fallback con confianza baja
+- **Fase 3 (confianza):** veredicto confirmado/posible + confianza alta/media/baja por CVE; scoring solo con confirmadas (`score_cvss_posible` aparte); `.50` ya no salta a ALTO sin evidencia
+- **Fase 4 (inventario):** `siem/inventory.py` — SQLite hosts/services/findings/scans, diffs nuevo/resuelto, FP manual, `stats`/`context`
+- **Fase 5 (multihost):** cola + perfiles `standard|deep`, `--targets-file`, allowlist RFC1918, métricas (seg/host, llamadas NVD/host, % confirmadas)
+- **Fase 6 (correlación):** el monitor adjunta contexto de inventario a las alertas (`config.yaml: inventory`)
+- **Fase 7 (sostenibilidad):** CI corre la suite unitaria; reportes `schema_version: 2`
+
+---
+
 ## [Unreleased] — Auditoría integral (2026-11-20)
 
 Hallazgos reales (ver `AUDIT_REPORTE_INTEGRAL_SIEM_Windows_11.md`): F-01..F-19.

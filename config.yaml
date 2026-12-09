@@ -56,6 +56,11 @@ monitoring:
     - 4719
     - 4726
 
+# ── Inventario (contexto de riesgo en alertas, Fase 6) ─────
+inventory:
+  context_enabled: true          # Adjuntar riesgo del host a las alertas Telegram
+  db_path: "inventory.db"        # SQLite de vuln_hp.py (solo lectura desde el monitor)
+
 # ── Contacto (información del operador) ──────────────────
 contact:
   nombre: "Lucas Villagra"

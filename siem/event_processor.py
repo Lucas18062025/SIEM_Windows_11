@@ -15,6 +15,7 @@ from __future__ import annotations
 import calendar
 import html
 import logging
+import socket
 import time
 from collections import deque
 from typing import TYPE_CHECKING, Deque, Dict, List, Tuple
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from siem.log_manager import LogManager
     from siem.notifier import TelegramNotifier
 
+from siem.inventory import InventoryStore
 from siem.models import EventData
 
 logger = logging.getLogger("siem.events")
@@ -67,6 +69,9 @@ class EventProcessor:
 
         # Último RecordNumber procesado por tipo de log
         self._last_record: Dict[str, int] = {}
+
+        # Contexto de inventario (Fase 6): lazy, solo lectura, opcional.
+        self._inventory_store: InventoryStore | None = None
 
     # ── Propiedades ───────────────────────────────────────
     @property
@@ -226,6 +231,36 @@ class EventProcessor:
             record_hash=record_hash,
         )
 
+    def _inventory_context(self) -> str:
+        """Contexto de riesgo del host local desde el inventario (Fase 6).
+
+        Solo lectura y tolerante a fallos: si no hay inventario o está
+        deshabilitado en config, devuelve ``""`` y la alerta sigue igual.
+        El monitor nunca consulta la NVD ni escribe el inventario.
+        """
+        if not getattr(self._config, "inventory_context_enabled", False):
+            return ""
+        try:
+            if self._inventory_store is None:
+                self._inventory_store = InventoryStore(
+                    getattr(self._config, "inventory_db_path", None))
+            identifiers = [socket.gethostname()]
+            try:
+                identifiers.append(socket.gethostbyname(socket.gethostname()))
+            except OSError:
+                pass
+            ctx = self._inventory_store.get_context(identifiers)
+        except Exception as exc:  # sin inventario: alertar igual, sin contexto
+            logger.debug("Inventario no disponible para contexto: %s", exc)
+            return ""
+        if not ctx:
+            return ""
+        return (
+            f"Inventario: {ctx['confirmadas']} CVE confirmada(s),"
+            f" {ctx['posibles']} posible(s)"
+            f" (CVSS máx conf. {ctx['cvss_max_confirmado']},"
+            f" puertos {ctx['puertos']})")
+
     def _handle_event(self, event: EventData) -> None:
         """Procesa un evento: lo muestra, lo guarda y lo notifica.
 
@@ -258,8 +293,16 @@ class EventProcessor:
         dest = "Alertas/" if event.is_alert else "Logs/"
         print(f"  💾 Guardado en {dest}")
 
+        # ── Contexto de inventario (Fase 6, solo en alertas) ───
+        ctx_line = self._inventory_context() if event.is_alert else ""
+        if ctx_line:
+            print(f"  🗄️  {ctx_line}")
+
         # ── Notificar a Telegram (solo alertas) ───────────
         if event.is_alert:
+            ctx_part = (
+                f"<b>Contexto:</b> {self._notifier.sanitize(ctx_line)}\n"
+                if ctx_line else "")
             msg = (
                 f"<b>🛡️ SIEM — {self._notifier.sanitize(contact)}</b>\n"
                 f"━━━━━━━━━━━━━━━━━━━━━\n"
@@ -267,6 +310,7 @@ class EventProcessor:
                 f"<b>ID:</b> {event.event_id} | <b>Log:</b> {event.log_type}\n"
                 f"<b>Hora:</b> {event.timestamp}\n"
                 f"<b>Info:</b> {event.details if event.details else 'N/A'}\n"
+                f"{ctx_part}"
                 f"━━━━━━━━━━━━━━━━━━━━━\n"
                 f"📧 {self._notifier.sanitize(self._config.contact_email)}\n"
                 f"🌐 {self._notifier.sanitize(self._config.contact_portfolio)}\n"

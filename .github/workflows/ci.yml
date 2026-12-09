@@ -32,3 +32,5 @@ jobs:
           )
       - name: Verify SIEM
         run: python verify_siem.py
+      - name: Unit tests
+        run: python -m unittest discover -s tests

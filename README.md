@@ -63,19 +63,22 @@
 - Lectura de Windows Event Logs via `win32evtlog` (modo **solo lectura**, riesgo host: 0/10)
 - Detección de eventos críticos de seguridad (ver tabla completa abajo)
 - Alertas inmediatas por Telegram con rate limiting y cooldown por tipo de evento
+- Contexto de riesgo del inventario SQLite en cada alerta (Fase 6, solo lectura; sin inventario, la alerta sale igual)
 - Rotación automática de logs (días + tamaño máximo + compresión `.gz`)
 - Memoria de eventos con ventana temporal configurable (previene spam)
 - Shutdown limpio via `SIGINT` / `SIGTERM` / `SIGBREAK` (Windows)
 
 ### `vuln_hp.py` — Clasificador de Riesgo y CVEs
 
-- Escaneo de servicios con `nmap -sV` (puertos 1-1024)
-- Consulta automática a la [NVD API v2.0](https://nvd.nist.gov/developers/vulnerabilities)
-- Scoring basado en **CVSS v3.1 real** (peor caso, no conteo de CVEs)
-- Clasificación ejecutiva del host: `CRÍTICO / ALTO / MEDIO / BAJO`
+- Escaneo de servicios con `nmap -sV` (puertos 1-1024); modo **`--deep`** suma huella de SO (`-O`, Admin/Npcap) y scripts SMB seguros (dialectos, SMBv1, firma)
+- Consulta a la [NVD API v2.0](https://nvd.nist.gov/developers/vulnerabilities) **CPE-primero** (`cpeName` + evaluador de rangos de `configurations`) y `keywordSearch` solo como fallback
+- Cada CVE lleva **veredicto** (confirmado/posible) y **confianza** (alta/media/baja): solo las confirmadas suman al scoring — un host no salta a ALTO por una coincidencia de texto
+- Clasificación ejecutiva del host: `CRÍTICO / ALTO / MEDIO / BAJO` + CVSS posible separado
 - Caché persistente en disco con TTL configurable (evita rate limit de NVD)
 - Retry con backoff exponencial ante errores HTTP 429
-- Exportación de reporte en formato **JSON** con metadata del operador
+- **Cola multihost** con perfiles (`--profile standard|deep`, `--targets-file`), allowlist RFC1918 por defecto (`--allow-public` para forzar) y resumen de métricas (tiempo, llamadas NVD/host, % confirmadas)
+- **Inventario SQLite** (`inventory.db`): historial, diff nuevo/resuelto entre escaneos y stats — `python -m siem.inventory stats|fp|context`
+- Exportación de reporte en formato **JSON** (`schema_version: 2`) con identidad y métricas
 
 ### `scan_ports.py` — Escáner Rápido de Red
 
@@ -153,6 +156,14 @@ python scan_ports.py 192.168.1.1 --json   # salida JSON para Splunk/ELK
 
 # ── Análisis de vulnerabilidades + CVEs
 python vuln_hp.py 192.168.1.1
+python vuln_hp.py 192.168.1.1 --deep            # + huella de SO y scripts SMB (Admin)
+python vuln_hp.py 192.168.1.1 192.168.1.2 --profile standard   # cola multihost con métricas
+python vuln_hp.py --targets-file targets.txt --profile deep    # una IP por línea (RFC1918)
+
+# ── Inventario (historial, diffs, falsos positivos manuales, contexto)
+python -m siem.inventory stats
+python -m siem.inventory fp CVE-2016-0178 --ip 192.168.100.50
+python -m siem.inventory context 192.168.100.50
 
 # ── Verificar instalación (usar .venv o PYTHONUTF8=1 en consola Windows)
 .venv\Scripts\python.exe verify_siem.py
@@ -206,7 +217,10 @@ SIEM_Windows_11/
 │   ├── models.py            # Dataclasses tipadas (EventData, RateLimitState)
 │   ├── event_processor.py   # Procesamiento de eventos Windows
 │   ├── log_manager.py       # Rotación y escritura de logs
-│   └── notifier.py          # Integración Telegram
+│   ├── notifier.py          # Integración Telegram
+│   ├── cpe_matcher.py       # Evaluador de rangos CPE de la NVD (Fase 2)
+│   ├── identity.py          # Identidad del objetivo → CPE candidates (Fase 1)
+│   └── inventory.py         # Inventario SQLite + diffs + stats (Fases 4-6)
 ├── netlify-site/            # Landing estática (deploy Cloudflare Workers)
 ├── wrangler.toml            # Deploy: worker `siem` + assets
 ├── .github/                 # Workflows CI

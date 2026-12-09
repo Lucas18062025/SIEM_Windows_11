@@ -20,6 +20,9 @@ Logs/
 Alertas/
 cache_cve.json
 reporte_*.json
+inventory.db
+inventory.db-shm
+inventory.db-wal
 
 # Cloudflare Wrangler (cache local generado, nunca commitear)
 .wrangler/
