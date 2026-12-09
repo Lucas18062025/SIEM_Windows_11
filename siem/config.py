@@ -85,6 +85,7 @@ class SIEMConfig:
         self._load_telegram_config()
         self._load_logs()
         self._load_monitoring()
+        self._load_inventory()
         self._load_contact()
 
         # Crear directorios necesarios
@@ -223,6 +224,17 @@ class SIEMConfig:
         # Eventos de alerta: set de EventIDs
         raw_alerts = monitoring.get("alert_events", [])
         self.alert_events: Set[int] = {int(e) for e in raw_alerts}
+
+    # ── Inventory (contexto Fase 6) ────────────────────────
+    def _load_inventory(self) -> None:
+        """Carga sección 'inventory' (contexto de riesgo en alertas)."""
+        inv = self._raw.get("inventory", {}) or {}
+        self.inventory_context_enabled: bool = bool(
+            inv.get("context_enabled", True))
+        db_value = inv.get("db_path", "inventory.db")
+        self.inventory_db_path: Path = (
+            Path(db_value) if Path(db_value).is_absolute()
+            else self.base_dir / str(db_value))
 
     # ── Contact ───────────────────────────────────────────
     def _load_contact(self) -> None:

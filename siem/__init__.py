@@ -17,6 +17,7 @@ __version__ = "4.0.0"
 __author__ = "Lucas Villagra"
 
 from siem.config import SIEMConfig
+from siem.inventory import InventoryStore
 from siem.models import EventData, RateLimitState
 from siem.notifier import TelegramNotifier
 from siem.log_manager import LogManager
@@ -29,4 +30,5 @@ __all__ = [
     "TelegramNotifier",
     "LogManager",
     "EventProcessor",
+    "InventoryStore",
 ]

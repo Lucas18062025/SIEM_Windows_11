@@ -73,5 +73,39 @@ class TestInventory(unittest.TestCase):
         self.assertGreater(stats["tasa_falsos_positivos_pct"], 0)
 
 
+class TestMonitorContext(unittest.TestCase):
+    """Fase 6: el monitor adjunta contexto sin escribir la NVD."""
+
+    def test_contexto_desde_inventario(self):
+        import socket
+        import tempfile as _tf
+        from pathlib import Path as _P
+
+        from siem.config import SIEMConfig
+        from siem.event_processor import EventProcessor
+        from siem.log_manager import LogManager
+        from siem.notifier import TelegramNotifier
+
+        with _tf.TemporaryDirectory() as tmp:
+            db = _P(tmp) / "inv.db"
+            store = InventoryStore(db)
+            local_ip = socket.gethostbyname(socket.gethostname())
+            store.record_scan(
+                local_ip, {"os_name": "Windows 11"}, SERVICES,
+                _resultados(["CVE-2030-0001"]),
+                {"duracion_segundos": 1, "nvd_calls": 0, "cache_hits": 0})
+
+            cfg = SIEMConfig()
+            cfg.inventory_context_enabled = True
+            cfg.inventory_db_path = db
+            proc = EventProcessor(cfg, TelegramNotifier(cfg), LogManager(cfg))
+            texto = proc._inventory_context()
+            self.assertIn("1 CVE confirmada", texto)
+            self.assertIn("445", texto)
+
+            cfg.inventory_context_enabled = False
+            self.assertEqual(proc._inventory_context(), "")
+
+
 if __name__ == "__main__":
     unittest.main()
