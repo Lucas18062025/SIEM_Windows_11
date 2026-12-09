@@ -221,6 +221,7 @@ SIEM_Windows_11/
 ├── tests/                   # Suite de pruebas unitarias
 ├── .gitignore
 ├── CHANGELOG.md
+├── ROADMAP.md               # Plan de mejoras futuras (identidad, CPE, inventario)
 └── LICENSE
 ```
 
