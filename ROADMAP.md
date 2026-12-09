@@ -2,6 +2,14 @@
 
 > Estado base: v4.0.0 + auditoría F-01..F-19 + lectura honesta sin versión (2026-12-08).
 > Este documento describe **qué sigue**, por qué, cómo funcionaría y qué cambia para el operador.
+>
+> **Actualización 2026-12-08:** Fases 1-6 implementadas en la rama
+> `feat/roadmap-fases-1-6` (identidad `--deep`, CPE-primero con evaluador de rangos,
+> confianza/scoring separado —`.50` ya no salta a ALTO sin evidencia: MEDIO con
+> CVSS confirmado 0—, inventario SQLite con diffs, cola multihost con perfiles y
+> métricas, contexto de inventario en alertas del monitor). Fase 7 aplicada en
+> fixtures/tests (53 unitarios offline) y CI con unittest. Pendiente opcional: v5
+> dashboard/API solo si hay uso real sostenido.
 
 ## Principio rector
 
