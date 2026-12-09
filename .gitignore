@@ -23,6 +23,7 @@ reporte_*.json
 inventory.db
 inventory.db-shm
 inventory.db-wal
+targets.txt
 
 # Cloudflare Wrangler (cache local generado, nunca commitear)
 .wrangler/

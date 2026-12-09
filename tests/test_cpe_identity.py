@@ -85,6 +85,13 @@ class TestScoringConfianza(unittest.TestCase):
         self.assertEqual(riesgo["score_cvss_posible"], 9.8)
         self.assertEqual(riesgo["cves_posibles"], 1)
 
+    def test_fp_manual_excluido_del_conteo(self):
+        cves = [{"score": 8.8, "veredicto": "posible", "confianza": "baja",
+                 "manual_false_positive": True}]
+        riesgo = vuln_hp.calcular_riesgo(135, cves)
+        self.assertEqual(riesgo["cves_posibles"], 0)
+        self.assertEqual(riesgo["score_cvss_posible"], 0)
+
     def test_confirmada_suma_como_antes(self):
         cves = [{"score": 9.8, "veredicto": "confirmado", "confianza": "alta"}]
         self.assertEqual(vuln_hp.calcular_riesgo(445, cves)["score"], 6)

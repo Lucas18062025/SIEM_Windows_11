@@ -1,0 +1,4 @@
+# Objetivos para: python vuln_hp.py --targets-file targets.txt
+# Una IP por línea. Líneas con # se ignoran. Solo redes propias/autorizadas.
+192.168.100.50
+127.0.0.1

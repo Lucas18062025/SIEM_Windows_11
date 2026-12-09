@@ -200,6 +200,15 @@ class InventoryStore:
             "resueltos": [{"puerto": p, "cve": c} for p, c in resueltos],
         }
 
+    def false_positive_cves(self, ip: str) -> set:
+        """CVE_ids marcados FP manual para un host (para suprimirlas al re-escanear)."""
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT cve_id FROM findings WHERE manual_false_positive = 1"
+                " AND host_id = (SELECT id FROM hosts WHERE ip = ?)",
+                (ip,)).fetchall()
+            return {r["cve_id"] for r in rows}
+
     def mark_false_positive(self, cve_id: str, ip: Optional[str] = None) -> int:
         """Marca manualmente un hallazgo como falso positivo. Devuelve filas."""
         with closing(self._connect()) as conn:

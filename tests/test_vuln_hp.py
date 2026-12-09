@@ -118,5 +118,35 @@ class TestVerificarNmapF16(unittest.TestCase):
             self.assertFalse(vuln_hp.verificar_nmap())
 
 
+class TestCacheIsolation(unittest.TestCase):
+    def test_mutar_resultado_no_contamina_cache(self):
+        vuln_hp.guardar_cache = lambda cache: None
+        clear_cache()
+        vuln_hp._cache_cve["kw:Microsoft Windows RPC"] = {
+            "data": [{"id": "CVE-2016-0178", "score": 8.8,
+                      "veredicto": "posible", "confianza": "baja"}],
+            "ts": vuln_hp._now_ts()}
+        r1 = vuln_hp.find_cve("Microsoft Windows RPC", "")
+        r1[0]["manual_false_positive"] = True  # mutación del llamador
+        r2 = vuln_hp.find_cve("Microsoft Windows RPC", "")
+        self.assertNotIn("manual_false_positive", r2[0])
+
+
+class TestTargetsFile(unittest.TestCase):
+    def test_targets_file_inexistente_sale_sin_traceback(self):
+        import contextlib
+        import io
+
+        argv = ["vuln_hp.py", "--targets-file", "no_existe_este_archivo.txt"]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv):
+            with contextlib.redirect_stdout(out):
+                with self.assertRaises(SystemExit) as cm:
+                    vuln_hp.main()
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("No se pudo leer", out.getvalue())
+        self.assertIn("targets.example.txt", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

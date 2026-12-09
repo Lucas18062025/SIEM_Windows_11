@@ -67,6 +67,8 @@ class TestInventory(unittest.TestCase):
         self._scan(["CVE-2030-0001", "CVE-2030-0002"])
         n = self.store.mark_false_positive("CVE-2030-0002", "192.168.100.50")
         self.assertEqual(n, 1)
+        self.assertEqual(
+            self.store.false_positive_cves("192.168.100.50"), {"CVE-2030-0002"})
         stats = self.store.stats()
         self.assertEqual(stats["falsos_positivos_manuales"], 1)
         self.assertEqual(stats["confirmadas"], 1)  # la FP no cuenta

@@ -494,7 +494,8 @@ def find_cve(product: str, version: str,
         if entry and (_now_ts() - entry.get("ts", 0)) < CACHE_TTL_SECONDS:
             _METRICAS["cache_hits"] += 1
             print(f"  [>] '{label}' (caché disco ⚡)")
-            parcial = entry["data"]
+            # Copias: mutar el resultado (ej. FP manual) no debe contaminar el caché.
+            parcial = [dict(c) for c in entry["data"]]
         else:
             print(f"  [>] Buscando CVEs para: {label}")
             data = _nvd_fetch(params)
@@ -513,7 +514,7 @@ def find_cve(product: str, version: str,
         for cve in parcial:
             prev = merged.get(cve["id"])
             if prev is None or _veredicto_rank(cve) > _veredicto_rank(prev):
-                merged[cve["id"]] = cve
+                merged[cve["id"]] = dict(cve)
 
     results = sorted(merged.values(),
                      key=lambda x: (_veredicto_rank(x), x["score"] or 0),
@@ -534,8 +535,10 @@ def calcular_riesgo(port: int, cves: List[Dict]) -> Dict:
     score_base   = PUERTOS_CRITICOS.get(port, {}).get("peso",  0)
     razon_puerto = PUERTOS_CRITICOS.get(port, {}).get("razon", "")
 
-    confirmadas = [c for c in cves if c.get("veredicto", "confirmado") == "confirmado"]
-    posibles = [c for c in cves if c.get("veredicto", "confirmado") != "confirmado"]
+    # Los FP marcados a mano en el inventario no cuentan ni suman (Fase 4).
+    activas = [c for c in cves if not c.get("manual_false_positive")]
+    confirmadas = [c for c in activas if c.get("veredicto", "confirmado") == "confirmado"]
+    posibles = [c for c in activas if c.get("veredicto", "confirmado") != "confirmado"]
     score_cves = max(
         [c["score"] for c in confirmadas if c.get("score")],
         default=0,
@@ -702,10 +705,17 @@ def main() -> None:
             if i + 1 >= len(argv):
                 print("❌ --targets-file requiere una ruta")
                 sys.exit(1)
-            for raw in open(argv[i + 1], encoding="utf-8"):
-                raw = raw.strip()
-                if raw and not raw.startswith("#"):
-                    targets.append(raw)
+            try:
+                with open(argv[i + 1], encoding="utf-8") as fh:
+                    for raw in fh:
+                        raw = raw.strip()
+                        if raw and not raw.startswith("#"):
+                            targets.append(raw)
+            except OSError as exc:
+                print(f"❌ No se pudo leer el archivo de objetivos '{argv[i + 1]}': {exc}")
+                print("   Crealo con una IP por línea (ver targets.example.txt)"
+                      " o pasá las IPs por argumento.")
+                sys.exit(1)
             i += 2
         elif tok.startswith("--"):
             i += 1
@@ -782,6 +792,14 @@ def main() -> None:
         sin_cves    = []
         resultados  = []
 
+        # FP manuales previos de este host (Fase 4): se etiquetan y no suman.
+        fps_manual: set = set()
+        if use_inventory:
+            try:
+                fps_manual = InventoryStore().false_positive_cves(ip)
+            except Exception:
+                fps_manual = set()
+
         for s in services:
             es_windows = s["port"] in (135, 139, 445) or "windows" in (
                 s["product"] or "").lower()
@@ -789,6 +807,9 @@ def main() -> None:
                               else build_cpe_candidates({}, [s]))
             cves = find_cve(s["product"] or s["service"], s["version"],
                             svc_candidates)
+            for _cve in cves:
+                if _cve["id"] in fps_manual:
+                    _cve["manual_false_positive"] = True
             label = f"{s['service']} | {s['product']} {s['version']}".strip(" |")
             riesgo = calcular_riesgo(s["port"], cves)
             display_version = s["version"] or (
@@ -833,8 +854,9 @@ def main() -> None:
                 print(f"  ℹ️  {riesgo['razon_puerto']}")
             for cve in cves:
                 print(f"  {cve['emoji']} {cve['id']} | CVSS: {cve['score'] or 'N/A'} | {cve['severity']}")
+                _fp_tag = " FP-manual(excluido)" if cve.get("manual_false_positive") else ""
                 print(f"     [{cve.get('veredicto', '?')}/{cve.get('confianza', '?')}"
-                      f" vía {cve.get('fuente', '?')}] https://nvd.nist.gov/vuln/detail/{cve['id']}")
+                      f" vía {cve.get('fuente', '?')}{_fp_tag}] https://nvd.nist.gov/vuln/detail/{cve['id']}")
             for alerta in riesgo["alertas"]:
                 print(f"  {alerta}")
 
