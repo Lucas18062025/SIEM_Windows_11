@@ -673,7 +673,7 @@ def mostrar_banner(ip: str) -> None:
 
 # ── Main ─────────────────────────────────────────────────────
 def main() -> None:
-    """Punto de entrada principal."""
+    """Punto de entrada: uno o varios hosts, perfiles y métricas (Fase 5)."""
 
     if not API_KEY:
         print("⚠️  ADVERTENCIA: NVD_API_KEY no configurada.")
@@ -681,19 +681,58 @@ def main() -> None:
         print("   Obtener key gratuita: https://nvd.nist.gov/developers/request-an-api-key")
         print()
 
-    reset_metricas()
-    _t0 = time.time()
-    _args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    deep = "--deep" in sys.argv
-    if len(_args) != 1:
-        print(f"\nUso: python {sys.argv[0]} <IP> [--deep]")
-        print(f"Ejemplo: python {sys.argv[0]} 192.168.1.1 --deep")
+    argv = sys.argv[1:]
+    deep = "--deep" in argv
+    use_inventory = "--no-inventory" not in argv
+    allow_public = "--allow-public" in argv
+    profile = "deep" if deep else "standard"
+    targets: list = []
+    positional: list = []
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--profile":
+            if i + 1 >= len(argv):
+                print("❌ --profile requiere valor (standard|deep)")
+                sys.exit(1)
+            profile = argv[i + 1]
+            deep = profile == "deep"
+            i += 2
+        elif tok == "--targets-file":
+            if i + 1 >= len(argv):
+                print("❌ --targets-file requiere una ruta")
+                sys.exit(1)
+            for raw in open(argv[i + 1], encoding="utf-8"):
+                raw = raw.strip()
+                if raw and not raw.startswith("#"):
+                    targets.append(raw)
+            i += 2
+        elif tok.startswith("--"):
+            i += 1
+        else:
+            positional.append(tok)
+            i += 1
+    if profile not in ("standard", "deep"):
+        print(f"❌ Perfil inválido: {profile} (usar standard|deep)")
+        sys.exit(1)
+    deep = profile == "deep"
+    targets.extend(positional)
+    if not targets:
+        print(f"\nUso: python {sys.argv[0]} <IP> [<IP>...] [--deep|--profile standard|deep] [--targets-file RUTA]")
+        print(f"Ejemplo: python {sys.argv[0]} 192.168.1.1 192.168.1.2 --profile deep")
         sys.exit(1)
 
-    # ✅ FIX #1 — validación de IP antes de cualquier operación
-    ip = validar_ip(_args[0].strip())
-
-    mostrar_banner(ip)
+    # Validación + allowlist privada por defecto (Fase 5)
+    ips: list = []
+    for raw_ip in targets:
+        ip = validar_ip(raw_ip.strip())
+        if not allow_public and not ipaddress.ip_address(ip).is_private:
+            print(f"⚠️  {ip} no es privada; salteando (usar --allow-public para forzarlo)")
+            continue
+        ips.append(ip)
+    if not ips:
+        print("❌ Sin objetivos válidos.")
+        sys.exit(1)
 
     print("[*] Verificando dependencias...")
     if not verificar_nmap():
@@ -702,172 +741,208 @@ def main() -> None:
         sys.exit(1)
     print("[*] nmap ✅")
 
-    # ── 1. Escaneo ───────────────────────────────────────────
-    services, identity = run_nmap_detailed(ip, deep=deep)
-    cpe_candidates = build_cpe_candidates(identity, services)
-    if identity.get("os_name") or identity.get("smb", {}).get("dialects"):
-        print(f"  🪟 Identidad: {identity.get('os_name') or 'Windows (sin detalle)'}"
-              f" (fuentes: {', '.join(identity.get('sources', [])) or 'banner'},"
-              f" CPEs: {[c['cpe'] for c in cpe_candidates]})")
-        if identity.get("smb", {}).get("dialects"):
-            print(f"  🗄️  SMB: dialectos {identity['smb']['dialects']},"
-                  f" SMBv1={identity['smb']['smbv1']},"
-                  f" firma requerida={identity['smb']['signing_required']}")
-    if not services:
-        print("\n[!] Sin servicios abiertos en 1-1024.")
-        sys.exit(0)
+    _resumen_hosts: list = []
+    _t_total = time.time()
+    for _idx, ip in enumerate(ips, start=1):
+        reset_metricas()
+        _t0 = time.time()
+        print(f"\n### [{_idx}/{len(ips)}] {ip} (perfil {profile})")
+        mostrar_banner(ip)
 
-    print(f"\n[+] Servicios en {ip}:")
-    print(f"{'PROTO':<6} {'PUERTO':<8} {'ESTADO':<12} {'SERVICIO':<12} {'PRODUCTO + VERSIÓN'}")
-    print("-" * 60)
-    for s in services:
-        pv = f"{s['product']} {s['version']} {s['extrainfo']}".strip()
-        print(f"{s['proto']:<6} {s['port']:<8} {s['state']:<12} {s['service']:<12} {pv}")
 
-    # ── 2. CVEs + Riesgo ─────────────────────────────────────
-    print(f"\n[*] Consultando CVEs (2015+, CVSS real, caché {CACHE_TTL_SECONDS // 3600}h TTL)...")
-    print("-" * 60)
+        # ── 1. Escaneo ───────────────────────────────────────────
+        services, identity = run_nmap_detailed(ip, deep=deep)
+        cpe_candidates = build_cpe_candidates(identity, services)
+        if identity.get("os_name") or identity.get("smb", {}).get("dialects"):
+            print(f"  🪟 Identidad: {identity.get('os_name') or 'Windows (sin detalle)'}"
+                  f" (fuentes: {', '.join(identity.get('sources', [])) or 'banner'},"
+                  f" CPEs: {[c['cpe'] for c in cpe_candidates]})")
+            if identity.get("smb", {}).get("dialects"):
+                print(f"  🗄️  SMB: dialectos {identity['smb']['dialects']},"
+                      f" SMBv1={identity['smb']['smbv1']},"
+                      f" firma requerida={identity['smb']['signing_required']}")
+        if not services:
+            print("\n[!] Sin servicios abiertos en 1-1024.")
+            _resumen_hosts.append({'ip': ip, 'servicios': 0, 'confirmadas': 0, 'posibles': 0, 'metricas': {**snapshot_metricas(), 'duracion_segundos': round(time.time() - _t0, 2)}})
+            continue
 
-    encontrados = 0
-    con_cves    = []
-    sin_cves    = []
-    resultados  = []
+        print(f"\n[+] Servicios en {ip}:")
+        print(f"{'PROTO':<6} {'PUERTO':<8} {'ESTADO':<12} {'SERVICIO':<12} {'PRODUCTO + VERSIÓN'}")
+        print("-" * 60)
+        for s in services:
+            pv = f"{s['product']} {s['version']} {s['extrainfo']}".strip()
+            print(f"{s['proto']:<6} {s['port']:<8} {s['state']:<12} {s['service']:<12} {pv}")
 
-    for s in services:
-        es_windows = s["port"] in (135, 139, 445) or "windows" in (
-            s["product"] or "").lower()
-        svc_candidates = (cpe_candidates if es_windows
-                          else build_cpe_candidates({}, [s]))
-        cves = find_cve(s["product"] or s["service"], s["version"],
-                        svc_candidates)
-        label = f"{s['service']} | {s['product']} {s['version']}".strip(" |")
-        riesgo = calcular_riesgo(s["port"], cves)
-        display_version = s["version"] or (
-            f"{identity.get('os_name')} build {identity.get('os_build')}"
-            if es_windows and identity.get("os_name") else "")
-        _rel = (windows_cpe_version(str(identity.get("os_name", "")),
-                                     int(identity["os_build"]) if identity.get("os_build") else None)
-                if es_windows else "*")
-        version_exacta = s["version"] or (
-            f"{identity.get('os_name')} {_rel}" if _rel != "*" else "")
-        if any(c.get("veredicto") == "confirmado" for c in cves):
-            confianza = "alta — CPE/versión evaluada"
-        elif cves:
-            confianza = "baja/media — CVE posible no confirmada"
-        elif version_exacta:
-            confianza = "media — sin coincidencias (versión detectada)"
-        else:
-            confianza = "baja — sin versión detectada"
-        entrada = {
-            "puerto"  : s["port"],
-            "servicio": label,
-            "cves"    : cves,
-            "riesgo"  : riesgo,
-            "version_detectada": display_version,
-            "confianza_cve": confianza,
+        # ── 2. CVEs + Riesgo ─────────────────────────────────────
+        print(f"\n[*] Consultando CVEs (2015+, CVSS real, caché {CACHE_TTL_SECONDS // 3600}h TTL)...")
+        print("-" * 60)
+
+        encontrados = 0
+        con_cves    = []
+        sin_cves    = []
+        resultados  = []
+
+        for s in services:
+            es_windows = s["port"] in (135, 139, 445) or "windows" in (
+                s["product"] or "").lower()
+            svc_candidates = (cpe_candidates if es_windows
+                              else build_cpe_candidates({}, [s]))
+            cves = find_cve(s["product"] or s["service"], s["version"],
+                            svc_candidates)
+            label = f"{s['service']} | {s['product']} {s['version']}".strip(" |")
+            riesgo = calcular_riesgo(s["port"], cves)
+            display_version = s["version"] or (
+                f"{identity.get('os_name')} build {identity.get('os_build')}"
+                if es_windows and identity.get("os_name") else "")
+            _rel = (windows_cpe_version(str(identity.get("os_name", "")),
+                                         int(identity["os_build"]) if identity.get("os_build") else None)
+                    if es_windows else "*")
+            version_exacta = s["version"] or (
+                f"{identity.get('os_name')} {_rel}" if _rel != "*" else "")
+            if any(c.get("veredicto") == "confirmado" for c in cves):
+                confianza = "alta — CPE/versión evaluada"
+            elif cves:
+                confianza = "baja/media — CVE posible no confirmada"
+            elif version_exacta:
+                confianza = "media — sin coincidencias (versión detectada)"
+            else:
+                confianza = "baja — sin versión detectada"
+            entrada = {
+                "puerto"  : s["port"],
+                "servicio": label,
+                "cves"    : cves,
+                "riesgo"  : riesgo,
+                "version_detectada": display_version,
+                "confianza_cve": confianza,
+            }
+            resultados.append(entrada)
+            if cves:
+                encontrados += len(cves)
+                con_cves.append((label, cves, s["port"], riesgo, version_exacta))
+            else:
+                sin_cves.append((label, s["port"], riesgo, version_exacta))
+
+        # Mostrar — mayor riesgo primero
+        for label, cves, port, riesgo, version in sorted(con_cves, key=lambda x: x[3]["score"], reverse=True):
+            print(f"\n  🚨 PUERTO {port} — {label}")
+            if not version:
+                print("  ⚠️  Coincidencias por keywordSearch SIN versión detectada:")
+                print("     son posibles CVE del producto, NO vulnerabilidades confirmadas.")
+                print("     Confirmar build/parches del SO antes de clasificar el riesgo.")
+            if riesgo["razon_puerto"]:
+                print(f"  ℹ️  {riesgo['razon_puerto']}")
+            for cve in cves:
+                print(f"  {cve['emoji']} {cve['id']} | CVSS: {cve['score'] or 'N/A'} | {cve['severity']}")
+                print(f"     [{cve.get('veredicto', '?')}/{cve.get('confianza', '?')}"
+                      f" vía {cve.get('fuente', '?')}] https://nvd.nist.gov/vuln/detail/{cve['id']}")
+            for alerta in riesgo["alertas"]:
+                print(f"  {alerta}")
+
+        for label, port, riesgo, version in sin_cves:
+            if version:
+                print(f"  ✅ Puerto {port} — {label} → sin CVEs (2015+)")
+            else:
+                # Sin versión no se puede concluir "limpio": la búsqueda fue genérica.
+                print(f"  ⚠️  Puerto {port} — {label} → sin coincidencias CVE, pero")
+                print("     sin versión detectada el resultado NO es concluyente (no equivale a limpio).")
+
+        # ── 3. Clasificación del host ────────────────────────────
+        host_info = clasificar_host(resultados)
+
+        # ── 4. Resumen ───────────────────────────────────────────
+        criticos = sum(
+            1 for _, cves, _, _, _ in con_cves
+            for cve in cves
+            if cve.get("veredicto", "confirmado") == "confirmado"
+            and cve["score"] and cve["score"] >= 7.0
+        )
+
+        print("\n" + "=" * 60)
+        print(f"  📊 RESUMEN")
+        print("=" * 60)
+        print(f"  🎯 IP              : {ip}")
+        print(f"  🔌 Servicios       : {len(services)}")
+        print(f"  🚨 Con CVEs        : {len(con_cves)}")
+        print(f"  ✅ Sin coincidencias CVE: {len(sin_cves)}")
+        print(f"  📋 CVEs (2015+)    : {encontrados}")
+        print(f"  🔴 CVEs críticas   : {criticos}")
+        print(f"  📈 CVSS máximo     : {host_info['cvss_max']}")
+        print(f"  📈 CVSS posible máx: {host_info.get('cvss_posible_max', 0)}")
+        print("=" * 60)
+        print(f"\n  🏠 NIVEL DE RIESGO DEL HOST: {host_info['nivel']}")
+        print(f"  📌 Riesgo total    : {host_info['riesgo_total']}/30")
+        print(f"  💡 Acción          : {host_info['accion']}")
+        if any(not r.get("version_detectada") for r in resultados):
+            print("  ⚠️  Lectura provisional: hay servicios sin versión detectada;")
+            print("     las CVE por keywordSearch requieren confirmar build/parches del SO.")
+        print("=" * 60)
+        print(f"  👤 {CONTACTO['nombre']}")
+        print(f"  🌐 {CONTACTO['portfolio']}")
+        print("=" * 60)
+
+        # ── 5. Exportar JSON ─────────────────────────────────────
+        _conf = sum(r["riesgo"].get("cves_confirmadas", 0) for r in resultados)
+        _pos = sum(r["riesgo"].get("cves_posibles", 0) for r in resultados)
+        metricas = {
+            **snapshot_metricas(),
+            "duracion_segundos": round(time.time() - _t0, 2),
+            "cves_totales": encontrados,
+            "cves_confirmadas": _conf,
+            "cves_posibles": _pos,
+            "porcentaje_confirmadas": round(100 * _conf / encontrados, 1) if encontrados else 0.0,
         }
-        resultados.append(entrada)
-        if cves:
-            encontrados += len(cves)
-            con_cves.append((label, cves, s["port"], riesgo, version_exacta))
-        else:
-            sin_cves.append((label, s["port"], riesgo, version_exacta))
+        archivo = exportar_reporte(ip, services, resultados, host_info,
+                                   identity=identity, metricas=metricas)
+        print(f"\n  📄 Reporte  : {archivo}")
 
-    # Mostrar — mayor riesgo primero
-    for label, cves, port, riesgo, version in sorted(con_cves, key=lambda x: x[3]["score"], reverse=True):
-        print(f"\n  🚨 PUERTO {port} — {label}")
-        if not version:
-            print("  ⚠️  Coincidencias por keywordSearch SIN versión detectada:")
-            print("     son posibles CVE del producto, NO vulnerabilidades confirmadas.")
-            print("     Confirmar build/parches del SO antes de clasificar el riesgo.")
-        if riesgo["razon_puerto"]:
-            print(f"  ℹ️  {riesgo['razon_puerto']}")
-        for cve in cves:
-            print(f"  {cve['emoji']} {cve['id']} | CVSS: {cve['score'] or 'N/A'} | {cve['severity']}")
-            print(f"     [{cve.get('veredicto', '?')}/{cve.get('confianza', '?')}"
-                  f" vía {cve.get('fuente', '?')}] https://nvd.nist.gov/vuln/detail/{cve['id']}")
-        for alerta in riesgo["alertas"]:
-            print(f"  {alerta}")
+        # ── 6. Inventario + diff (Fase 4) ────────────────────────
+        if use_inventory:
+            try:
+                diff = InventoryStore().record_scan(
+                    ip, {**identity, "cpe_candidates": cpe_candidates},
+                    services, resultados,
+                    {**metricas,
+                     "started_at": datetime.fromtimestamp(
+                         _t0, timezone.utc).isoformat(timespec="seconds")},
+                    profile=profile,
+                    report_path=archivo)
+                print(f"  🗄️  Inventario: {len(diff['nuevos'])} nuevo(s), "
+                      f"{diff['persistentes']} persistente(s), "
+                      f"{len(diff['resueltos'])} resuelto(s)")
+                for item in diff["nuevos"]:
+                    print(f"     ➕ nuevo: puerto {item['puerto']} {item['cve']}")
+                for item in diff["resueltos"]:
+                    print(f"     ➖ resuelto: puerto {item['puerto']} {item['cve']}")
+            except Exception as exc:
+                print(f"  ⚠️  Inventario no disponible: {exc}")
+        print(f"  💾 Caché    : cache_cve.json actualizado (TTL {CACHE_TTL_SECONDS // 3600}h)")
+        _resumen_hosts.append({'ip': ip, 'servicios': len(services), 'confirmadas': _conf, 'posibles': _pos, 'metricas': metricas})
 
-    for label, port, riesgo, version in sin_cves:
-        if version:
-            print(f"  ✅ Puerto {port} — {label} → sin CVEs (2015+)")
-        else:
-            # Sin versión no se puede concluir "limpio": la búsqueda fue genérica.
-            print(f"  ⚠️  Puerto {port} — {label} → sin coincidencias CVE, pero")
-            print("     sin versión detectada el resultado NO es concluyente (no equivale a limpio).")
-
-    # ── 3. Clasificación del host ────────────────────────────
-    host_info = clasificar_host(resultados)
-
-    # ── 4. Resumen ───────────────────────────────────────────
-    criticos = sum(
-        1 for _, cves, _, _, _ in con_cves
-        for cve in cves
-        if cve.get("veredicto", "confirmado") == "confirmado"
-        and cve["score"] and cve["score"] >= 7.0
-    )
-
+    # ── Resumen multihost + métricas (Fase 5) ─────────────────
+    _dur_total = round(time.time() - _t_total, 2)
+    _conf_t = sum(r["confirmadas"] for r in _resumen_hosts)
+    _pos_t = sum(r["posibles"] for r in _resumen_hosts)
+    _calls_t = sum(r["metricas"].get("nvd_calls", 0) for r in _resumen_hosts)
     print("\n" + "=" * 60)
-    print(f"  📊 RESUMEN")
+    print("  📊 RESUMEN MULTIHOST")
     print("=" * 60)
-    print(f"  🎯 IP              : {ip}")
-    print(f"  🔌 Servicios       : {len(services)}")
-    print(f"  🚨 Con CVEs        : {len(con_cves)}")
-    print(f"  ✅ Sin coincidencias CVE: {len(sin_cves)}")
-    print(f"  📋 CVEs (2015+)    : {encontrados}")
-    print(f"  🔴 CVEs críticas   : {criticos}")
-    print(f"  📈 CVSS máximo     : {host_info['cvss_max']}")
-    print(f"  📈 CVSS posible máx: {host_info.get('cvss_posible_max', 0)}")
-    print("=" * 60)
-    print(f"\n  🏠 NIVEL DE RIESGO DEL HOST: {host_info['nivel']}")
-    print(f"  📌 Riesgo total    : {host_info['riesgo_total']}/30")
-    print(f"  💡 Acción          : {host_info['accion']}")
-    if any(not r.get("version_detectada") for r in resultados):
-        print("  ⚠️  Lectura provisional: hay servicios sin versión detectada;")
-        print("     las CVE por keywordSearch requieren confirmar build/parches del SO.")
-    print("=" * 60)
-    print(f"  👤 {CONTACTO['nombre']}")
-    print(f"  🌐 {CONTACTO['portfolio']}")
-    print("=" * 60)
-
-    # ── 5. Exportar JSON ─────────────────────────────────────
-    _conf = sum(r["riesgo"].get("cves_confirmadas", 0) for r in resultados)
-    _pos = sum(r["riesgo"].get("cves_posibles", 0) for r in resultados)
-    metricas = {
-        **snapshot_metricas(),
-        "duracion_segundos": round(time.time() - _t0, 2),
-        "cves_totales": encontrados,
-        "cves_confirmadas": _conf,
-        "cves_posibles": _pos,
-        "porcentaje_confirmadas": round(100 * _conf / encontrados, 1) if encontrados else 0.0,
-    }
-    archivo = exportar_reporte(ip, services, resultados, host_info,
-                               identity=identity, metricas=metricas)
-    print(f"\n  📄 Reporte  : {archivo}")
-
-    # ── 6. Inventario + diff (Fase 4) ────────────────────────
-    if "--no-inventory" not in sys.argv:
+    print(f"  🎯 Hosts procesados   : {len(_resumen_hosts)}")
+    print(f"  ⏱️  Tiempo total       : {_dur_total}s"
+          f" (promedio {round(_dur_total / max(1, len(_resumen_hosts)), 2)}s/host)")
+    print(f"  🌐 Llamadas NVD       : {_calls_t}"
+          f" (promedio {round(_calls_t / max(1, len(_resumen_hosts)), 2)}/host)")
+    print(f"  ✅ CVE confirmadas    : {_conf_t} | posibles: {_pos_t}"
+          f" | % confirmadas: {round(100 * _conf_t / max(1, _conf_t + _pos_t), 1)}%")
+    if use_inventory:
         try:
-            diff = InventoryStore().record_scan(
-                ip, {**identity, "cpe_candidates": cpe_candidates},
-                services, resultados,
-                {**metricas,
-                 "started_at": datetime.fromtimestamp(
-                     _t0, timezone.utc).isoformat(timespec="seconds")},
-                profile=("deep" if deep else "standard"),
-                report_path=archivo)
-            print(f"  🗄️  Inventario: {len(diff['nuevos'])} nuevo(s), "
-                  f"{diff['persistentes']} persistente(s), "
-                  f"{len(diff['resueltos'])} resuelto(s)")
-            for item in diff["nuevos"]:
-                print(f"     ➕ nuevo: puerto {item['puerto']} {item['cve']}")
-            for item in diff["resueltos"]:
-                print(f"     ➖ resuelto: puerto {item['puerto']} {item['cve']}")
+            _st = InventoryStore().stats()
+            print(f"  🗄️  Inventario        : {_st['hosts']} host(s),"
+                  f" {_st['escaneos']} escaneo(s),"
+                  f" falsos positivos manuales: {_st['falsos_positivos_manuales']}"
+                  f" (tasa {_st['tasa_falsos_positivos_pct']}%)")
         except Exception as exc:
-            print(f"  ⚠️  Inventario no disponible: {exc}")
-    print(f"  💾 Caché    : cache_cve.json actualizado (TTL {CACHE_TTL_SECONDS // 3600}h)")
-
+            print(f"  ⚠️  Sin stats de inventario: {exc}")
+    print("=" * 60)
 
 if __name__ == "__main__":
     main()
