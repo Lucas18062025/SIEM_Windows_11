@@ -27,7 +27,6 @@ if TYPE_CHECKING:
     from siem.log_manager import LogManager
     from siem.notifier import TelegramNotifier
 
-from siem.inventory import InventoryStore
 from siem.models import EventData
 
 logger = logging.getLogger("siem.events")
@@ -71,7 +70,7 @@ class EventProcessor:
         self._last_record: Dict[str, int] = {}
 
         # Contexto de inventario (Fase 6): lazy, solo lectura, opcional.
-        self._inventory_store: InventoryStore | None = None
+        self._inventory_store = None  # InventoryStore, lazy (ver _inventory_context)
 
     # ── Propiedades ───────────────────────────────────────
     @property
@@ -242,6 +241,10 @@ class EventProcessor:
             return ""
         try:
             if self._inventory_store is None:
+                # Import lazy: siem/__init__ no debe cargar inventory, o
+                # `python -m siem.inventory` advierte doble ejecución.
+                from siem.inventory import InventoryStore
+
                 self._inventory_store = InventoryStore(
                     getattr(self._config, "inventory_db_path", None))
             identifiers = [socket.gethostname()]
