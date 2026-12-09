@@ -21,6 +21,9 @@ Alertas/
 cache_cve.json
 reporte_*.json
 
+# Cloudflare Wrangler (cache local generado, nunca commitear)
+.wrangler/
+
 # IDE / Editor
 .vscode/settings.json
 *.swp
