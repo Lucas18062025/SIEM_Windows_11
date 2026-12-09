@@ -37,6 +37,7 @@ from siem.identity import (
     smb_implies_windows,
     windows_cpe_version,
 )
+from siem.inventory import InventoryStore
 
 # ── Configuraciones ──────────────────────────────────────────
 VERSION = "2.4"
@@ -844,6 +845,27 @@ def main() -> None:
     archivo = exportar_reporte(ip, services, resultados, host_info,
                                identity=identity, metricas=metricas)
     print(f"\n  📄 Reporte  : {archivo}")
+
+    # ── 6. Inventario + diff (Fase 4) ────────────────────────
+    if "--no-inventory" not in sys.argv:
+        try:
+            diff = InventoryStore().record_scan(
+                ip, {**identity, "cpe_candidates": cpe_candidates},
+                services, resultados,
+                {**metricas,
+                 "started_at": datetime.fromtimestamp(
+                     _t0, timezone.utc).isoformat(timespec="seconds")},
+                profile=("deep" if deep else "standard"),
+                report_path=archivo)
+            print(f"  🗄️  Inventario: {len(diff['nuevos'])} nuevo(s), "
+                  f"{diff['persistentes']} persistente(s), "
+                  f"{len(diff['resueltos'])} resuelto(s)")
+            for item in diff["nuevos"]:
+                print(f"     ➕ nuevo: puerto {item['puerto']} {item['cve']}")
+            for item in diff["resueltos"]:
+                print(f"     ➖ resuelto: puerto {item['puerto']} {item['cve']}")
+        except Exception as exc:
+            print(f"  ⚠️  Inventario no disponible: {exc}")
     print(f"  💾 Caché    : cache_cve.json actualizado (TTL {CACHE_TTL_SECONDS // 3600}h)")
 
 
