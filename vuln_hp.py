@@ -551,17 +551,29 @@ def main() -> None:
             "servicio": label,
             "cves"    : cves,
             "riesgo"  : riesgo,
+            # Lectura honesta: sin versión/producto exacto, la búsqueda
+            # por keywordSearch es solo una coincidencia, no una confirmación.
+            "version_detectada": s["version"],
+            "confianza_cve": (
+                "verificada por producto/versión"
+                if s["version"]
+                else "baja — keywordSearch sin versión detectada"
+            ),
         }
         resultados.append(entrada)
         if cves:
             encontrados += len(cves)
-            con_cves.append((label, cves, s["port"], riesgo))
+            con_cves.append((label, cves, s["port"], riesgo, s["version"]))
         else:
-            sin_cves.append((label, s["port"], riesgo))
+            sin_cves.append((label, s["port"], riesgo, s["version"]))
 
     # Mostrar — mayor riesgo primero
-    for label, cves, port, riesgo in sorted(con_cves, key=lambda x: x[3]["score"], reverse=True):
+    for label, cves, port, riesgo, version in sorted(con_cves, key=lambda x: x[3]["score"], reverse=True):
         print(f"\n  🚨 PUERTO {port} — {label}")
+        if not version:
+            print("  ⚠️  Coincidencias por keywordSearch SIN versión detectada:")
+            print("     son posibles CVE del producto, NO vulnerabilidades confirmadas.")
+            print("     Confirmar build/parches del SO antes de clasificar el riesgo.")
         if riesgo["razon_puerto"]:
             print(f"  ℹ️  {riesgo['razon_puerto']}")
         for cve in cves:
@@ -570,15 +582,20 @@ def main() -> None:
         for alerta in riesgo["alertas"]:
             print(f"  {alerta}")
 
-    for label, port, riesgo in sin_cves:
-        print(f"  ✅ Puerto {port} — {label} → sin CVEs (2015+)")
+    for label, port, riesgo, version in sin_cves:
+        if version:
+            print(f"  ✅ Puerto {port} — {label} → sin CVEs (2015+)")
+        else:
+            # Sin versión no se puede concluir "limpio": la búsqueda fue genérica.
+            print(f"  ⚠️  Puerto {port} — {label} → sin coincidencias CVE, pero")
+            print("     sin versión detectada el resultado NO es concluyente (no equivale a limpio).")
 
     # ── 3. Clasificación del host ────────────────────────────
     host_info = clasificar_host(resultados)
 
     # ── 4. Resumen ───────────────────────────────────────────
     criticos = sum(
-        1 for _, cves, _, _ in con_cves
+        1 for _, cves, _, _, _ in con_cves
         for cve in cves
         if cve["score"] and cve["score"] >= 7.0
     )
@@ -589,7 +606,7 @@ def main() -> None:
     print(f"  🎯 IP              : {ip}")
     print(f"  🔌 Servicios       : {len(services)}")
     print(f"  🚨 Con CVEs        : {len(con_cves)}")
-    print(f"  ✅ Limpios         : {len(sin_cves)}")
+    print(f"  ✅ Sin coincidencias CVE: {len(sin_cves)}")
     print(f"  📋 CVEs (2015+)    : {encontrados}")
     print(f"  🔴 CVEs críticas   : {criticos}")
     print(f"  📈 CVSS máximo     : {host_info['cvss_max']}")
@@ -597,6 +614,9 @@ def main() -> None:
     print(f"\n  🏠 NIVEL DE RIESGO DEL HOST: {host_info['nivel']}")
     print(f"  📌 Riesgo total    : {host_info['riesgo_total']}/30")
     print(f"  💡 Acción          : {host_info['accion']}")
+    if any(not r.get("version_detectada") for r in resultados):
+        print("  ⚠️  Lectura provisional: hay servicios sin versión detectada;")
+        print("     las CVE por keywordSearch requieren confirmar build/parches del SO.")
     print("=" * 60)
     print(f"  👤 {CONTACTO['nombre']}")
     print(f"  🌐 {CONTACTO['portfolio']}")
